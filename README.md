@@ -11,7 +11,9 @@ A Java proof-of-concept automated grader designed to explore fairer, more transp
   - Inheritance (`extends`): 10 pts
   - Superclass field (type, modifier, initial value): 5 pts
   - Method override in subclass: 5 pts
-  - Unit tests: 70 pts
+  - Superclass unit tests: 40 pts
+  - Subclass unit tests: 30 pts
+- **Execution Timeout Protection:** Runs each unit test in an isolated daemon thread with a 2-second timeout to handle infinite loops safely.  
 - **Clear Error Diagnostics:** Unwraps `InvocationTargetException` to display the root exception and exact line number inside the student's code.
 - **Off-by-One Partial Credit:** Detects `<= array.length` loop patterns with Regex, patches a temporary copy, re-runs the tests, and awards 50% of test credit if all tests then pass.
 

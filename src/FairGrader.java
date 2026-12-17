@@ -14,18 +14,27 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Evaluates a multi-file Java inheritance exercise using a transparent rubric:
- * compilation (10 pts), inheritance & structure (20 pts), and unit tests (70
- * pts).
- * Uses an isolated ClassLoader, unwraps runtime exceptions with exact line
- * numbers,
- * and applies partial credit if a single off-by-one loop error ("<=" instead of
- * "<")
- * accounts for all test failures.
+ * Evaluates a multi-file Java inheritance exercise using a transparent
+ * 100-point rubric:
+ * compilation (10 pts), inheritance and structure (20 pts), superclass unit
+ * tests (40 pts),
+ * and subclass unit tests (30 pts).
+ *
+ * Includes an isolated ClassLoader, per-test execution timeouts against
+ * infinite loops,
+ * unwrapped runtime exception diagnostics with exact line numbers, and
+ * Regex-based
+ * partial credit for off-by-one loop errors ("<=" instead of "<").
  */
 public class FairGrader {
 
@@ -33,9 +42,12 @@ public class FairGrader {
     private static final int RUBRIC_EXTENDS = 10;
     private static final int RUBRIC_FIELD = 5;
     private static final int RUBRIC_OVERRIDE = 5;
-    private static final int RUBRIC_TESTS = 70;
+    private static final int RUBRIC_BASE_TESTS = 40;
+    private static final int RUBRIC_SUB_TESTS = 30;
     private static final int RUBRIC_TOTAL = RUBRIC_COMPILE + RUBRIC_EXTENDS
-            + RUBRIC_FIELD + RUBRIC_OVERRIDE + RUBRIC_TESTS;
+            + RUBRIC_FIELD + RUBRIC_OVERRIDE + RUBRIC_BASE_TESTS + RUBRIC_SUB_TESTS;
+
+    private static final int TEST_TIMEOUT_SECONDS = 2;
 
     // Matches "<= <arrayName>.length" with flexible whitespace, excluding "<=
     // array.length - 1"
@@ -63,7 +75,7 @@ public class FairGrader {
     }
 
     /**
-     * Holds the aggregated outcome of running a unit test suite.
+     * Holds the aggregated outcome of running a unit test suite against one method.
      */
     static class TestResult {
         final int passed;
@@ -91,7 +103,7 @@ public class FairGrader {
     /**
      * Entry point of the grader. With no arguments, evaluates the demo files in
      * the student directory. With a numeric student ID argument, prints a
-     * personalized exercise statement generated deterministically from that ID.
+     * personalized exercise prompt generated deterministically from that ID.
      *
      * @param args optional single numeric student ID to generate an exercise prompt
      * @throws IOException if reading or writing source/build files fails
@@ -125,14 +137,18 @@ public class FairGrader {
             return;
         }
 
+        // Test inputs covering normal values, boundary (== 18), negatives, zero, and
+        // empty array
         int[][] inputs = {
                 { 6, 12, 5, 7 },
+                { 18, 20, 25 },
+                { 0, 6, -6, 18, 24 },
                 { 1, 2, 3, 4 },
-                { 0, 6, -6, 18 },
                 { 10, 15, 20, 25, 30 },
                 {}
         };
-        int[] expected = computeExpectedCounts(inputs, spec.divisor);
+        int[] baseExpected = computeExpectedSums(inputs, spec.fieldInitialValue);
+        int[] subExpected = computeExpectedCounts(inputs, spec.divisor);
 
         int totalScore = 0;
 
@@ -151,62 +167,122 @@ public class FairGrader {
         System.out.print(structure.report);
         totalScore += structure.points;
 
-        System.out.println("\n=== Step 3: Unit Tests on " + spec.subClassName + "." + spec.methodName
-                + " (" + RUBRIC_TESTS + " pts) ===");
-        TestResult result = runTests(originalBuildDir, spec, inputs, expected);
-        System.out.print(result.feedback);
+        System.out.println("\n=== Step 3: Unit Tests on " + spec.baseClassName + "." + spec.methodName
+                + " (" + RUBRIC_BASE_TESTS + " pts) ===");
+        totalScore += evaluateMethod(
+                originalBuildDir, baseFile, spec.baseClassName, subFile,
+                spec.methodName, inputs, baseExpected, RUBRIC_BASE_TESTS);
 
-        if (result.passed == result.total) {
-            totalScore += RUBRIC_TESTS;
-            System.out.println("  -> All tests passed (+" + RUBRIC_TESTS + " pts).");
-            System.out.println("\nFinal Grade: " + totalScore + "/" + RUBRIC_TOTAL);
-            return;
-        }
+        System.out.println("\n=== Step 4: Unit Tests on " + spec.subClassName + "." + spec.methodName
+                + " (" + RUBRIC_SUB_TESTS + " pts) ===");
+        totalScore += evaluateMethod(
+                originalBuildDir, subFile, spec.subClassName, baseFile,
+                spec.methodName, inputs, subExpected, RUBRIC_SUB_TESTS);
 
-        if (result.hasBoundsError) {
-            System.out.println("\n=== Step 4: Partial Credit Check (Off-by-One Regex Repair) ===");
-            Matcher matcher = OFF_BY_ONE_PATTERN.matcher(subCode);
-            String fixedCode = matcher.replaceAll("< $1.length");
-
-            if (!fixedCode.equals(subCode)) {
-                Path fixedSourceDir = Path.of("temp_fixed");
-                Files.createDirectories(fixedSourceDir);
-                Path fixedSubFile = fixedSourceDir.resolve(spec.subClassName + ".java");
-                Files.writeString(fixedSubFile, fixedCode, StandardCharsets.UTF_8);
-
-                Path fixedBuildDir = Path.of("build_fixed");
-                if (compileAll(List.of(baseFile, fixedSubFile), fixedBuildDir)) {
-                    TestResult fixedResult = runTests(fixedBuildDir, spec, inputs, expected);
-                    System.out.print(fixedResult.feedback);
-
-                    if (fixedResult.passed == fixedResult.total) {
-                        int repairedPoints = RUBRIC_TESTS / 2;
-                        totalScore += repairedPoints;
-                        System.out.println(
-                                "Diagnosis: Off-by-one loop error detected ('<= array.length' instead of '< array.length').");
-                        System.out.println(
-                                "Awarded 50% of test credit: +" + repairedPoints + "/" + RUBRIC_TESTS + " pts.");
-                        System.out.println("\nFinal Grade: " + totalScore + "/" + RUBRIC_TOTAL);
-                        return;
-                    } else {
-                        System.out.println(
-                                "Note: Tests still fail after repairing '<=', so no repair credit is awarded.");
-                    }
-                }
-            } else {
-                System.out.println("Note: No '<= array.length' pattern matched for automatic repair.");
-            }
-        }
-
-        int earnedTestPoints = (int) Math.round((RUBRIC_TESTS * (double) result.passed) / result.total);
-        totalScore += earnedTestPoints;
-        System.out.println("Test points earned: +" + earnedTestPoints + "/" + RUBRIC_TESTS + " pts.");
-        System.out.println("\nFinal Grade: " + totalScore + "/" + RUBRIC_TOTAL);
+        System.out.println("\n=========================================");
+        System.out.println("Final Grade: " + totalScore + "/" + RUBRIC_TOTAL);
     }
 
     /**
-     * Computes expected counts of elements divisible by the given divisor for each
-     * test array.
+     * Evaluates a single target method against the provided tests and, if an array
+     * bounds exception occurs, attempts a temporary Regex repair ("<=" to "<") to
+     * determine whether 50% partial test credit should be awarded.
+     *
+     * @param originalBuildDir directory containing the originally compiled classes
+     * @param targetFile       path to the source file being evaluated
+     * @param targetClassName  simple name of the class being evaluated
+     * @param companionFile    path to the other source file needed during
+     *                         recompilation
+     * @param methodName       name of the method to invoke
+     * @param inputs           array of integer arrays to pass as inputs
+     * @param expected         expected return values for each input array
+     * @param maxPoints        maximum rubric points allocated to this method's
+     *                         tests
+     * @return rubric points earned for this method (0 to maxPoints)
+     * @throws IOException if reading the target file or creating temp directories
+     *                     fails
+     */
+    private static int evaluateMethod(
+            Path originalBuildDir,
+            Path targetFile,
+            String targetClassName,
+            Path companionFile,
+            String methodName,
+            int[][] inputs,
+            int[] expected,
+            int maxPoints) throws IOException {
+
+        TestResult result = runTests(originalBuildDir, targetClassName, methodName, inputs, expected);
+        System.out.print(result.feedback);
+
+        if (result.passed == result.total) {
+            System.out.println("  -> All tests passed (+" + maxPoints + "/" + maxPoints + " pts).");
+            return maxPoints;
+        }
+
+        if (result.hasBoundsError) {
+            System.out.println("  --- Partial Credit Check (Off-by-One Regex Repair on "
+                    + targetClassName + ") ---");
+            String sourceCode = Files.readString(targetFile, StandardCharsets.UTF_8);
+            Matcher matcher = OFF_BY_ONE_PATTERN.matcher(sourceCode);
+            String fixedCode = matcher.replaceAll("< $1.length");
+
+            if (!fixedCode.equals(sourceCode)) {
+                Path fixedSourceDir = Path.of("temp_fixed", targetClassName);
+                Files.createDirectories(fixedSourceDir);
+                Path fixedTargetFile = fixedSourceDir.resolve(targetClassName + ".java");
+                Files.writeString(fixedTargetFile, fixedCode, StandardCharsets.UTF_8);
+
+                Path fixedBuildDir = Path.of("build_fixed", targetClassName);
+                if (compileAll(List.of(fixedTargetFile, companionFile), fixedBuildDir)) {
+                    TestResult fixedResult = runTests(fixedBuildDir, targetClassName, methodName, inputs, expected);
+                    System.out.print(fixedResult.feedback);
+
+                    if (fixedResult.passed == fixedResult.total) {
+                        int repairedPoints = (int) Math.round(maxPoints * 0.5);
+                        System.out.println(
+                                "  -> Diagnosis: Off-by-one loop error ('<= array.length' instead of '< array.length').");
+                        System.out.println(
+                                "  -> Awarded 50% of test credit: +" + repairedPoints + "/" + maxPoints + " pts.");
+                        return repairedPoints;
+                    } else {
+                        System.out
+                                .println("  -> Tests still fail after repairing '<=', so no repair credit is awarded.");
+                    }
+                }
+            } else {
+                System.out.println("  -> No '<= array.length' pattern matched for automatic repair.");
+            }
+        }
+
+        int earnedPoints = (int) Math.round((maxPoints * (double) result.passed) / result.total);
+        System.out.println("  -> Test points earned: +" + earnedPoints + "/" + maxPoints + " pts.");
+        return earnedPoints;
+    }
+
+    /**
+     * Computes expected sums of elements strictly smaller than the given threshold.
+     *
+     * @param inputs    array of integer test arrays
+     * @param threshold upper bound value (exclusive)
+     * @return array of expected sums corresponding to each input
+     */
+    private static int[] computeExpectedSums(int[][] inputs, int threshold) {
+        int[] expected = new int[inputs.length];
+        for (int i = 0; i < inputs.length; i++) {
+            int sum = 0;
+            for (int value : inputs[i]) {
+                if (value < threshold) {
+                    sum += value;
+                }
+            }
+            expected[i] = sum;
+        }
+        return expected;
+    }
+
+    /**
+     * Computes expected counts of elements divisible by the given divisor.
      *
      * @param inputs  array of integer test arrays
      * @param divisor positive divisor defined by the exercise specification
@@ -357,48 +433,76 @@ public class FairGrader {
     }
 
     /**
-     * Loads the compiled subclass in an isolated ClassLoader and executes all unit
-     * tests against the target method via Reflection.
+     * Loads the target compiled class in an isolated ClassLoader and executes all
+     * unit
+     * tests inside a daemon worker thread with a per-test timeout so infinite loops
+     * cannot hang the grader.
      *
-     * @param buildDir directory containing the compiled .class files
-     * @param spec     exercise specification defining class and method names
-     * @param inputs   array of integer arrays to pass as inputs
-     * @param expected expected return values matching each input array
+     * @param buildDir        directory containing the compiled .class files
+     * @param targetClassName simple name of the class whose method will be invoked
+     * @param methodName      name of the target method accepting a single int[]
+     *                        argument
+     * @param inputs          array of integer arrays to pass as inputs
+     * @param expected        expected return values matching each input array
      * @return a TestResult summarizing passed tests, bounds errors, and log output
      */
-    static TestResult runTests(Path buildDir, ExerciseSpec spec, int[][] inputs, int[] expected) {
+    static TestResult runTests(
+            Path buildDir,
+            String targetClassName,
+            String methodName,
+            int[][] inputs,
+            int[] expected) {
+
         int passed = 0;
         boolean hasBoundsError = false;
         StringBuilder log = new StringBuilder();
 
+        // Use a daemon thread so an uninterruptible infinite loop cannot block JVM exit
+        ExecutorService executor = Executors.newSingleThreadExecutor(runnable -> {
+            Thread thread = new Thread(runnable);
+            thread.setDaemon(true);
+            return thread;
+        });
+
         try (URLClassLoader loader = createIsolatedLoader(buildDir)) {
-            Class<?> clazz = loader.loadClass(spec.subClassName);
+            Class<?> clazz = loader.loadClass(targetClassName);
             Object instance = clazz.getDeclaredConstructor().newInstance();
-            Method method = clazz.getMethod(spec.methodName, int[].class);
+            Method method = clazz.getMethod(methodName, int[].class);
 
             if (method.getReturnType() != int.class) {
-                log.append("  [ERROR] Method '").append(spec.methodName)
-                        .append("' must return int.\n");
+                log.append("  [ERROR] Method '").append(methodName).append("' must return int.\n");
                 return new TestResult(0, inputs.length, false, log.toString());
             }
 
             for (int i = 0; i < inputs.length; i++) {
                 // Pass a clone so student code cannot mutate the original test input
                 int[] testArray = inputs[i].clone();
+                Future<Integer> future = executor.submit(() -> (int) method.invoke(instance, (Object) testArray));
 
                 try {
-                    int actual = (int) method.invoke(instance, (Object) testArray);
+                    int actual = future.get(TEST_TIMEOUT_SECONDS, TimeUnit.SECONDS);
                     if (actual == expected[i]) {
                         passed++;
-                        log.append("  [PASS]  Input ").append(Arrays.toString(inputs[i]))
+                        log.append("  [PASS]    Input ").append(Arrays.toString(inputs[i]))
                                 .append(" -> ").append(actual).append("\n");
                     } else {
-                        log.append("  [FAIL]  Input ").append(Arrays.toString(inputs[i]))
+                        log.append("  [FAIL]    Input ").append(Arrays.toString(inputs[i]))
                                 .append(" | Expected: ").append(expected[i])
                                 .append(" | Got: ").append(actual).append("\n");
                     }
-                } catch (InvocationTargetException e) {
-                    Throwable cause = e.getCause();
+                } catch (TimeoutException e) {
+                    future.cancel(true);
+                    log.append("  [TIMEOUT] Input ").append(Arrays.toString(inputs[i]))
+                            .append(" | Exceeded ").append(TEST_TIMEOUT_SECONDS)
+                            .append("s (possible infinite loop). Stopping remaining tests.\n");
+                    break;
+                } catch (ExecutionException e) {
+                    // Unwrap ExecutionException and InvocationTargetException to find the real
+                    // error
+                    Throwable wrapped = e.getCause();
+                    Throwable cause = (wrapped instanceof InvocationTargetException && wrapped.getCause() != null)
+                            ? wrapped.getCause()
+                            : wrapped;
                     String lineInfo = "";
 
                     if (cause != null) {
@@ -406,25 +510,31 @@ public class FairGrader {
                             hasBoundsError = true;
                         }
                         for (StackTraceElement frame : cause.getStackTrace()) {
-                            if (frame.getClassName().equals(spec.subClassName) && frame.getLineNumber() > 0) {
+                            if (frame.getClassName().equals(targetClassName) && frame.getLineNumber() > 0) {
                                 lineInfo = " (line " + frame.getLineNumber() + ")";
                                 break;
                             }
                         }
                     }
 
-                    log.append("  [CRASH] Input ").append(Arrays.toString(inputs[i]))
+                    log.append("  [CRASH]   Input ").append(Arrays.toString(inputs[i]))
                             .append(" | Error: ").append(cause).append(lineInfo).append("\n");
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    log.append("  [ERROR]   Test execution was interrupted.\n");
+                    break;
                 }
             }
         } catch (ClassNotFoundException e) {
             log.append("  [ERROR] ClassNotFoundException: Could not find '").append(e.getMessage()).append("'.\n");
         } catch (NoSuchMethodException e) {
-            log.append("  [ERROR] NoSuchMethodException: Method '").append(spec.methodName)
-                    .append("(int[])' not found.\n");
+            log.append("  [ERROR] NoSuchMethodException: Method '").append(methodName)
+                    .append("(int[])' not found in '").append(targetClassName).append("'.\n");
         } catch (Exception e) {
             log.append("  [ERROR] ").append(e.getClass().getSimpleName())
                     .append(": ").append(e.getMessage()).append("\n");
+        } finally {
+            executor.shutdownNow();
         }
 
         return new TestResult(passed, inputs.length, hasBoundsError, log.toString());

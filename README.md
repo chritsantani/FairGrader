@@ -26,14 +26,28 @@ FairGrader/
 └── student/
     ├── Mucket.java
     └── Rheotaxis.java
+```
 
-Requirements
-- Java Development Kit (JDK) installed and available in PATH (javac and java).
+## Requirements
 
-How to Run
-- Compile the grader:
-    javac -d bin src/ExerciseSpec.java src/FairGrader.java
-- Run the grader against the sample submission in student/:
-    java -cp bin FairGrader
-- Generate a personalized exercise prompt for a student ID:
-    java -cp bin FairGrader 1234567
+- Java Development Kit (JDK) installed and available in `PATH` (`javac` and `java`).
+
+## How to Run
+
+Compile the grader:
+
+```bash
+javac -d bin src/ExerciseSpec.java src/FairGrader.java
+```
+
+Run the grader against the sample submission in `student/`:
+
+```bash
+java -cp bin FairGrader
+```
+
+Generate a personalized exercise prompt for a student ID:
+
+```bash
+java -cp bin FairGrader 1234567
+```

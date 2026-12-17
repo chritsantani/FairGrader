@@ -1,0 +1,5 @@
+*.class
+bin/
+build_original/
+build_fixed/
+temp_fixed/

@@ -1,0 +1,7 @@
+{
+    "java.project.sourcePaths": [
+        "src",
+        "student"
+    ],
+    "java.project.outputPath": "bin"
+}

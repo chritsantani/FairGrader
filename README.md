@@ -1,55 +1,60 @@
 # FairGrader
 
-A Java proof-of-concept automated grader designed to explore fairer, more transparent grading for programming exercises.
+A local Java Swing desktop prototype exploring transparent, configurable partial-credit grading for Java programming exercises (inspired by the `jarpeb` workflow).
 
-## Features
+## Key Features
 
-- **Deterministic Exercise Generation:** Generates reproducible inheritance and array-processing assignments from a numeric student ID (`Random(seed)`).
-- **Dynamic Compilation & Isolated Execution:** Compiles multi-file submissions at runtime using `javax.tools.JavaCompiler` and loads them through an isolated `URLClassLoader`.
-- **Transparent Rubric (100 pts):**
-  - Compilation: 10 pts
-  - Inheritance (`extends`): 10 pts
-  - Superclass field (type, modifier, initial value): 5 pts
-  - Method override in subclass: 5 pts
-  - Superclass unit tests: 40 pts
-  - Subclass unit tests: 30 pts
-- **Execution Timeout Protection:** Runs each unit test in an isolated daemon thread with a 2-second timeout to handle infinite loops safely.  
-- **Clear Error Diagnostics:** Unwraps `InvocationTargetException` to display the root exception and exact line number inside the student's code.
-- **Off-by-One Partial Credit:** Detects `<= array.length` loop patterns with Regex, patches a temporary copy, re-runs the tests, and awards 50% of test credit if all tests then pass.
+- **Dual Grading Modes:** Compare strict (`jarpeb`-style) and fair (partial-credit) scores side by side, or switch between `STRICT`, `FAIR`, and `COMPARE_BOTH`.
+- **External Rules File:** All rubric weights, repair caps, timeouts, penalties, and code-quality thresholds live in `config/grading_rules.properties` (see [`GRADING_POLICY.md`](GRADING_POLICY.md) in Greek).
+- **Syntax Repair & Structural Fallback:** Uses `javax.tools.JavaCompiler` with `DiagnosticCollector` to apply bounded syntax fixes (`;`, `}`, `f` float suffix, `throws`, `=`→`==`) on a temporary copy, falling back to structural partial credit if code still fails to compile.
+- **Controlled Logic Repair & Clear Diagnostics:** Unwraps `InvocationTargetException` with exact source line numbers, runs each test in a daemon thread with timeout protection, and attempts bounded single-fix logic repairs.
+- **Code Quality Check:** Evaluates indentation, trailing whitespace, consecutive blank lines, and line length (ignoring comments).
+- **Bilingual Swing UI:** Full Greek/English switching, font scaling (`A-`/`A+`), conceptual multiple-choice questions on final check, rules viewer, and `.txt` report export.
+- **Strictly Local:** Does not transmit student code over the network or read `tako` session data.
+
+## Included Exercises
+
+- **Exercise 6:** Custom checked exceptions (`throw` / `try-catch`).
+- **Exercise 7:** Strings and collections (`ArrayList`, `LinkedList`, `boolean[]`).
+
+Use `Student ID = 0` for the reference sample prompts, or any positive integer ID to generate a deterministic variant via `Random(seed)`.
 
 ## Project Structure
 
 ```text
 FairGrader/
 ├── .vscode/settings.json
-├── src/
-│   ├── ExerciseSpec.java
-│   └── FairGrader.java
-└── student/
-    ├── Mucket.java
-    └── Rheotaxis.java
+├── config/
+│   └── grading_rules.properties
+├── src/fairgrader/
+│   ├── Main.java
+│   ├── core/
+│   ├── exercises/
+│   └── ui/
+├── GRADING_POLICY.md
+└── README.md
 ```
 
 ## Requirements
 
-- Java Development Kit (JDK) installed and available in `PATH` (`javac` and `java`).
+- **JDK 17 or newer** (must include `javac`, not just a JRE).
 
-## How to Run
-
-Compile the grader:
+## Build & Run
 
 ```bash
-javac -d bin src/ExerciseSpec.java src/FairGrader.java
+javac -d bin -encoding UTF-8 src/fairgrader/*.java src/fairgrader/core/*.java src/fairgrader/exercises/*.java src/fairgrader/ui/*.java
+java -cp bin fairgrader.Main
 ```
 
-Run the grader against the sample submission in `student/`:
+Create a runnable JAR (keep the `config/` folder next to it to customize rules):
 
 ```bash
-java -cp bin FairGrader
+jar cfe FairGrader.jar fairgrader.Main -C bin .
+java -jar FairGrader.jar
 ```
 
-Generate a personalized exercise prompt for a student ID:
+---
 
-```bash
-java -cp bin FairGrader 1234567
-```
+## Σύντομη Περιγραφή (Ελληνικά)
+
+Το **FairGrader** είναι ένα τοπικό πρωτότυπο εφαρμογής Java Swing που διερευνά τη διαφανή, ρυθμιζόμενη μερική βαθμολόγηση (παρουσιάζοντας παράλληλα τον αυστηρό και τον δίκαιο βαθμό). Όλες οι ποινές και οι συντελεστές βρίσκονται στο `config/grading_rules.properties` και περιγράφονται αναλυτικά στο [`GRADING_POLICY.md`](GRADING_POLICY.md). Η εφαρμογή δεν στέλνει δεδομένα στο διαδίκτυο και δεν διαβάζει δεδομένα της επέκτασης `tako`.
